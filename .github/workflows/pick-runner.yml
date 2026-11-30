@@ -66,8 +66,9 @@ jobs:
           # can't be kept, and the job waits for the own runner.
           [ "$(echo "$private" | jq length)" -gt 0 ] || pick "$OWN" "the token sees no private repository: give it All repositories"
           id=$(gh api "orgs/$ORG" --jq .id) || pick "$OWN" "the organisation can't be read"
-          used=$(gh api "organizations/$id/settings/billing/usage?year=$(date -u +%Y)&month=$(date -u +%-m)" \
-            | jq --argjson private "$private" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $private | index($r)))] | map(.quantity) | add // 0 | floor') \
+          usage=$(gh api "organizations/$id/settings/billing/usage?year=$(date -u +%Y)&month=$(date -u +%-m)") \
             || pick "$OWN" "the billing usage can't be read"
+          used=$(echo "$usage" | jq --argjson private "$private" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $private | index($r)))] | map(.quantity) | add // 0 | floor')
+          echo "::notice::Counted: $(echo "$private" | jq length) private repositories; minutes by repository: $(echo "$usage" | jq -c '[.usageItems[] | select(.unitType == "Minutes")] | group_by(.repositoryName) | map({(.[0].repositoryName // "none"): (map(.quantity) | add | floor)}) | add'); $used in private ones"
           [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX minutes this month in $(echo "$private" | jq length) private repositories"
           pick "$OWN" "the own runners are busy, but $used minutes this month reach $MAX: waiting for one"
