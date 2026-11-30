@@ -62,9 +62,12 @@ jobs:
           # (public ones are free and don't count against the plan).
           private=$(gh api "orgs/$ORG/repos?type=private&per_page=100" --paginate --jq '.[].name' | jq -R . | jq -sc .) \
             || pick "$OWN" "the repositories can't be read"
+          # A token that sees no private repository would count no minutes: then the cap
+          # can't be kept, and the job waits for the own runner.
+          [ "$(echo "$private" | jq length)" -gt 0 ] || pick "$OWN" "the token sees no private repository: give it All repositories"
           id=$(gh api "orgs/$ORG" --jq .id) || pick "$OWN" "the organisation can't be read"
           used=$(gh api "organizations/$id/settings/billing/usage?year=$(date -u +%Y)&month=$(date -u +%-m)" \
             | jq --argjson private "$private" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $private | index($r)))] | map(.quantity) | add // 0 | floor') \
             || pick "$OWN" "the billing usage can't be read"
-          [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX minutes this month"
+          [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX minutes this month in $(echo "$private" | jq length) private repositories"
           pick "$OWN" "the own runners are busy, but $used minutes this month reach $MAX: waiting for one"
