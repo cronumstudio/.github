@@ -6,7 +6,8 @@
 # free plan includes 2000): past it, the job waits for the own runner again.
 #
 # It needs CI_RUNNERS_TOKEN (an organisation secret: a fine-grained token that
-# may read the organisation's self-hosted runners and its billing usage), and
+# may read the organisation's self-hosted runners and its billing usage; no
+# access to repositories is needed), and
 # the caller must pass secrets (`secrets: inherit`). Without the token,
 # everything runs as before: private repositories on CI_RUNNER, public ones on
 # GitHub's machines. A public repository always runs on GitHub's machines.
@@ -58,17 +59,16 @@ jobs:
             || pick "$OWN" "the runners can't be read"
           [ "${free:-0}" -gt 0 ] && pick "$OWN" "$free of the own runners free"
 
-          # This month's minutes of private repositories on GitHub's machines
-          # (public ones are free and don't count against the plan).
-          private=$(gh api "orgs/$ORG/repos?type=private&per_page=100" --paginate --jq '.[].name' | jq -R . | jq -sc .) \
-            || pick "$OWN" "the repositories can't be read"
-          # A token that sees no private repository would count no minutes: then the cap
-          # can't be kept, and the job waits for the own runner.
-          [ "$(echo "$private" | jq length)" -gt 0 ] || pick "$OWN" "the token sees no private repository: give it All repositories"
+          # This month's minutes of private repositories on GitHub's machines: every
+          # repository's but the public ones, which are free and don't count against the
+          # plan. Public repositories are listed without any permission, so the token
+          # needs no access to repositories.
+          public=$(curl -fsS "https://api.github.com/orgs/$ORG/repos?type=public&per_page=100" | jq -c '[.[].name]') \
+            || pick "$OWN" "the public repositories can't be read"
           id=$(gh api "orgs/$ORG" --jq .id) || pick "$OWN" "the organisation can't be read"
           usage=$(gh api "organizations/$id/settings/billing/usage?year=$(date -u +%Y)&month=$(date -u +%-m)") \
             || pick "$OWN" "the billing usage can't be read"
-          used=$(echo "$usage" | jq --argjson private "$private" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $private | index($r)))] | map(.quantity) | add // 0 | floor')
-          echo "::notice::Counted: $(echo "$private" | jq length) private repositories; minutes by repository: $(echo "$usage" | jq -c '[.usageItems[] | select(.unitType == "Minutes")] | group_by(.repositoryName) | map({(.[0].repositoryName // "none"): (map(.quantity) | add | floor)}) | add'); $used in private ones"
-          [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX minutes this month in $(echo "$private" | jq length) private repositories"
+          used=$(echo "$usage" | jq --argjson public "$public" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $public | index($r) | not))] | map(.quantity) | add // 0 | floor')
+          echo "::notice::Minutes this month by repository: $(echo "$usage" | jq -c '[.usageItems[] | select(.unitType == "Minutes")] | group_by(.repositoryName) | map({(.[0].repositoryName // "none"): (map(.quantity) | add | floor)}) | add'); $used outside the $(echo "$public" | jq length) public ones"
+          [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX private minutes this month"
           pick "$OWN" "the own runners are busy, but $used minutes this month reach $MAX: waiting for one"
