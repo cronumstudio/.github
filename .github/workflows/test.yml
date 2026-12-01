@@ -20,6 +20,7 @@
 #   jobs:
 #     test:
 #       uses: cronumstudio/.github/.github/workflows/test.yml@main
+#       secrets: inherit   # lets pick-runner.yml see CI_RUNNERS_TOKEN
 #
 # The checks it reports are `test / test` and, on pull requests from the
 # repository's own branches, `test / commit-emails`.
@@ -41,17 +42,26 @@ on:
           the check off.
         type: string
         default: '(?i)^([^@\s]+@users\.noreply\.github\.com|noreply@github\.com)$'
+    secrets:
+      CI_RUNNERS_TOKEN:
+        required: false
 
 permissions:
   contents: read
 
 jobs:
+  # Private repositories run on the organisation's own runner when the
+  # CI_RUNNER variable names its label (the runner's configuration is kept
+  # private), or on GitHub's machines while all of them are busy
+  # (pick-runner.yml); public ones on GitHub's machines.
+  runner:
+    uses: cronumstudio/.github/.github/workflows/pick-runner.yml@main
+    secrets:
+      CI_RUNNERS_TOKEN: ${{ secrets.CI_RUNNERS_TOKEN }}
+
   test:
-    # Private repositories run on the organisation's own runner when the
-    # CI_RUNNER variable names its label (the runner's configuration is kept
-    # private); public ones, and everything once the variable is removed,
-    # on GitHub's machines.
-    runs-on: ${{ (github.event.repository.private && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,8 +97,9 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       inputs.allowed-emails != ''
-    # Same runner choice as the test job above.
-    runs-on: ${{ (github.event.repository.private && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    # The same runner the test job got (pick-runner.yml).
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.runner }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

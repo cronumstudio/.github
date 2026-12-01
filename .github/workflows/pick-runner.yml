@@ -1,0 +1,74 @@
+# Reusable job that picks where a private repository's job runs: the
+# organisation's own runner (the CI_RUNNER label) when one of them is free,
+# else GitHub's machines, so a job doesn't wait in a queue behind others. Only
+# while this month's minutes of private repositories on GitHub's machines stay
+# under CI_GITHUB_MINUTES_MAX (an organisation variable, 1500 by default; the
+# free plan includes 2000): past it, the job waits for the own runner again.
+#
+# It needs CI_RUNNERS_TOKEN (an organisation secret: a fine-grained token that
+# may read the organisation's self-hosted runners and its billing usage; no
+# access to repositories is needed), and
+# the caller must pass secrets (`secrets: inherit`). Without the token,
+# everything runs as before: private repositories on CI_RUNNER, public ones on
+# GitHub's machines. A public repository always runs on GitHub's machines.
+#
+# Usage, from a calling workflow:
+#
+#   jobs:
+#     runner:
+#       uses: cronumstudio/.github/.github/workflows/pick-runner.yml@main
+#       secrets: inherit
+#     test:
+#       needs: runner
+#       runs-on: ${{ needs.runner.outputs.runner }}
+name: Pick a runner
+
+on:
+  workflow_call:
+    secrets:
+      CI_RUNNERS_TOKEN:
+        required: false
+    outputs:
+      runner:
+        description: The runs-on label to use.
+        value: ${{ jobs.pick.outputs.runner }}
+
+permissions:
+  contents: read
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.CI_RUNNERS_TOKEN }}
+          OWN: ${{ (github.event.repository.private && vars.CI_RUNNER) || '' }}
+          MAX: ${{ vars.CI_GITHUB_MINUTES_MAX || '1500' }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          pick() { echo "runner=$1" >> "$GITHUB_OUTPUT"; echo "::notice::Runner: $1 ($2)"; exit 0; }
+          [ -n "$OWN" ] || pick ubuntu-latest "public repository, or no own runner"
+          [ -n "$GH_TOKEN" ] || pick "$OWN" "no CI_RUNNERS_TOKEN: the own runner, as before"
+
+          free=$(gh api "orgs/$ORG/actions/runners?per_page=100" \
+            --jq "[.runners[] | select(.status == \"online\" and (.busy | not) and ([.labels[].name] | index(\"$OWN\")))] | length") \
+            || pick "$OWN" "the runners can't be read"
+          [ "${free:-0}" -gt 0 ] && pick "$OWN" "$free of the own runners free"
+
+          # This month's minutes of private repositories on GitHub's machines: every
+          # repository's but the public ones, which are free and don't count against the
+          # plan. Public repositories are listed without any permission, so the token
+          # needs no access to repositories.
+          public=$(curl -fsS "https://api.github.com/orgs/$ORG/repos?type=public&per_page=100" | jq -c '[.[].name]') \
+            || pick "$OWN" "the public repositories can't be read"
+          id=$(gh api "orgs/$ORG" --jq .id) || pick "$OWN" "the organisation can't be read"
+          usage=$(gh api "organizations/$id/settings/billing/usage?year=$(date -u +%Y)&month=$(date -u +%-m)") \
+            || pick "$OWN" "the billing usage can't be read"
+          used=$(echo "$usage" | jq --argjson public "$public" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $public | index($r) | not))] | map(.quantity) | add // 0 | floor')
+          echo "::notice::Minutes this month by repository: $(echo "$usage" | jq -c '[.usageItems[] | select(.unitType == "Minutes")] | group_by(.repositoryName) | map({(.[0].repositoryName // "none"): (map(.quantity) | add | floor)}) | add'); $used outside the $(echo "$public" | jq length) public ones"
+          [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX private minutes this month"
+          pick "$OWN" "the own runners are busy, but $used minutes this month reach $MAX: waiting for one"
