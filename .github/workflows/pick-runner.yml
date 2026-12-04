@@ -11,6 +11,8 @@
 # the caller must pass secrets (`secrets: inherit`). Without the token,
 # everything runs as before: private repositories on CI_RUNNER, public ones on
 # GitHub's machines. A public repository always runs on GitHub's machines.
+# When something can't be read, the job picks CI_RUNNER rather than failing:
+# a failed pick would skip every job that needs its output.
 #
 # Usage, from a calling workflow:
 #
@@ -50,8 +52,15 @@ jobs:
           MAX: ${{ vars.CI_GITHUB_MINUTES_MAX || '1500' }}
           ORG: ${{ github.repository_owner }}
         run: |
+          # A pipeline fails when any command in it fails, not only the last one:
+          # `x=$(gh api … | jq …) || pick …` must reach its pick when gh fails.
+          set -o pipefail
           pick() { echo "runner=$1" >> "$GITHUB_OUTPUT"; echo "::notice::Runner: $1 ($2)"; exit 0; }
           [ -n "$OWN" ] || pick ubuntu-latest "public repository, or no own runner"
+          # This job must not fail: a failed pick skips every job that waits for its
+          # output. Each call below has its own `|| pick`; anything else that fails
+          # from here on picks the own runner too.
+          trap 'pick "$OWN" "an unexpected error while picking"' ERR
           [ -n "$GH_TOKEN" ] || pick "$OWN" "no CI_RUNNERS_TOKEN: the own runner, as before"
 
           free=$(gh api "orgs/$ORG/actions/runners?per_page=100" \
@@ -62,13 +71,17 @@ jobs:
           # This month's minutes of private repositories on GitHub's machines: every
           # repository's but the public ones, which are free and don't count against the
           # plan. Public repositories are listed without any permission, so the token
-          # needs no access to repositories.
-          public=$(curl -fsS "https://api.github.com/orgs/$ORG/repos?type=public&per_page=100" | jq -c '[.[].name]') \
+          # needs no access to repositories. It is sent all the same: without one, all
+          # calls from an address share one small hourly limit, GitHub's machines share
+          # addresses, and past the limit GitHub answers 403.
+          public=$(gh api --paginate "orgs/$ORG/repos?type=public&per_page=100" --jq '.[].name' \
+            | jq -Rnc '[inputs | select(length > 0)]') \
             || pick "$OWN" "the public repositories can't be read"
           id=$(gh api "orgs/$ORG" --jq .id) || pick "$OWN" "the organisation can't be read"
           usage=$(gh api "organizations/$id/settings/billing/usage?year=$(date -u +%Y)&month=$(date -u +%-m)") \
             || pick "$OWN" "the billing usage can't be read"
-          used=$(echo "$usage" | jq --argjson public "$public" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $public | index($r) | not))] | map(.quantity) | add // 0 | floor')
+          used=$(echo "$usage" | jq --argjson public "$public" '[.usageItems[] | select(.unitType == "Minutes" and (.repositoryName as $r | $public | index($r) | not))] | map(.quantity) | add // 0 | floor') \
+            || pick "$OWN" "the billing usage can't be read"
           echo "::notice::Minutes this month by repository: $(echo "$usage" | jq -c '[.usageItems[] | select(.unitType == "Minutes")] | group_by(.repositoryName) | map({(.[0].repositoryName // "none"): (map(.quantity) | add | floor)}) | add'); $used outside the $(echo "$public" | jq length) public ones"
           [ "$used" -lt "$MAX" ] && pick ubuntu-latest "the own runners are busy; $used of $MAX private minutes this month"
           pick "$OWN" "the own runners are busy, but $used minutes this month reach $MAX: waiting for one"
