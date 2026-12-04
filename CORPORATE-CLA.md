@@ -15,7 +15,7 @@ To sign it, fill in the details at the end and Schedule A, have it signed by som
 legally bind the organization, and send it to hello@cronumstudio.com. Cronum Studio signs it too
 and sends a copy back. It applies from the date of the last signature.
 
-"Cronum Studio" means Martin Andersen, self-employed (autónomo) in Spain, Tax ID (NIF) X3766667A,
+"Cronum Studio" means Martin Andersen, self-employed (autónomo) in Spain,
 trading as Cronum Studio, and whoever takes his place under section 6 or by inheritance.
 
 "The Company" means the organization that signs this agreement, and the companies of its group
