@@ -16,7 +16,7 @@ on, to what you submitted to a Cronum Studio repository before (unless a version
 earlier already covers it), and to every Contribution you submit afterwards, until you end it
 (section 5).
 
-"Cronum Studio" means Martin Andersen, self-employed (autónomo) in Spain, Tax ID (NIF) X3766667A,
+"Cronum Studio" means Martin Andersen, self-employed (autónomo) in Spain,
 trading as Cronum Studio, and whoever takes his place under section 5 or by inheritance. You can
 write to Cronum Studio at hello@cronumstudio.com.
 
