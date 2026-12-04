@@ -1,0 +1,10 @@
+# Licensing information for tools that read REUSE (https://reuse.software).
+# The logos below are Cronum Studio brand files: their licence is in LICENSES/, and the use of
+# the names is covered by TRADEMARKS.md.
+version = 1
+
+[[annotations]]
+path = "profile/*.svg"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Martin Andersen (Cronum Studio)"
+SPDX-License-Identifier = "LicenseRef-Cronum-Brand"
